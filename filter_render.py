@@ -117,7 +117,7 @@ class FilterTool(QtWidgets.QDialog):
                 print(f'Rendered frame {f}')
 
                 # フィルター処理 --------------------------------
-                hand_path = os.path.expandvars(f'$HIP/temp/handdrawn_{f}.png')
+                filtered_path = os.path.expandvars(f'$HIP/temp/filtered_{f:04d}.png')
                 for _ in range(100):
                     img = cv2.imread(karma_path)
                     if img is not None and img.size != 0:
@@ -130,32 +130,34 @@ class FilterTool(QtWidgets.QDialog):
                     continue
 
                 try:
-                    styled = self.filter_fn(img)
+                    filtered_img = self.filter_fn(img)
                 except cv2.error as e:
                     hou.ui.displayMessage(f'Failed to process frame {f}: {e}', severity=hou.severityType.Warning)
                     continue
 
-                cv2.imwrite(hand_path, styled)
+                cv2.imwrite(filtered_path, filtered_img)
                 print(f'Processed frame {f}')
 
                 # プレビュー更新 --------------------------------
-                pixmap = QtGui.QPixmap(hand_path)
+                QtGui.QPixmapCache.remove(filtered_path) # キャッシュ削除
+                pixmap = QtGui.QPixmap(filtered_path)
                 self._preview.setPixmap(
                     pixmap.scaled(self._preview.size(), QtCore.Qt.KeepAspectRatio)
                 )
+                self._preview.repaint()
                 QtWidgets.QApplication.processEvents()
+
+                os.remove(karma_path) # 元画像削除
                 
         finally:
             self.render_btn.setEnabled(True)
             self.cancel_btn.setEnabled(False)
             
-            seq = os.path.expandvars('$HIP/temp/handdrawn_$F4.png')
+            seq = os.path.expandvars('$HIP/temp/filtered_$F4.png')
             subprocess.Popen([
                 'mplay', 
-                '-f', 
-                str(self.start_frame.value()), 
-                str(self.end_frame.value()), 
-                str(self.increment.value()), 
+                '-f', str(self.start_frame.value()), str(self.end_frame.value()), str(self.increment.value()), 
+                '-r', str(24//self.increment.value()),
                 seq
             ])
 
