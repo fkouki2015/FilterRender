@@ -34,26 +34,6 @@ class FilterTool(QtWidgets.QDialog):
         rop_row.addWidget(rop_btn)
         root.addLayout(rop_row)
 
-        # フレーム範囲 --------------------------------
-        self.start_frame = QtWidgets.QSpinBox()
-        self.start_frame.setRange(1, 1000)
-        self.start_frame.setValue(243)
-        self.end_frame = QtWidgets.QSpinBox()
-        self.end_frame.setRange(1, 1000)
-        self.end_frame.setValue(246)
-        self.increment = QtWidgets.QSpinBox()
-        self.increment.setRange(1, 100)
-        self.increment.setValue(1)
-
-        frame_row = QtWidgets.QHBoxLayout()
-        frame_row.addWidget(QtWidgets.QLabel('Start:'))
-        frame_row.addWidget(self.start_frame)
-        frame_row.addWidget(QtWidgets.QLabel('End:'))
-        frame_row.addWidget(self.end_frame)
-        frame_row.addWidget(QtWidgets.QLabel('Inc:'))
-        frame_row.addWidget(self.increment)
-        root.addLayout(frame_row)
-
         # プレビュー --------------------------------
         self._preview = QtWidgets.QLabel()
         self._preview.setAlignment(QtCore.Qt.AlignCenter)
@@ -91,17 +71,29 @@ class FilterTool(QtWidgets.QDialog):
         self.render_btn.setEnabled(False)
         self.cancel_btn.setEnabled(True)
         self.cancelled = False
+
+        # 出力ディレクトリ ---------------
         output_dir = os.path.expandvars('$HIP/temp')
         os.makedirs(output_dir, exist_ok=True)
 
         # ROP設定 --------------------------------
         rop = self.render_rop
-        rop.parm('trange').set('off')
         rop.parm('outputimage').set('$HIP/temp/karma_$F.png')
 
+        trange = int(rop.parm('trange').eval())
+        # print(trange)
+        if trange == 0:
+            start = end = int(hou.frame())
+            inc = 1
+        else:
+            start = int(rop.parm('f1').eval())
+            end   = int(rop.parm('f2').eval())
+            inc   = int(rop.parm('f3').eval())
+
+        # フレームループ --------------------------------
         filtered_path_list = []
         try:
-            for f in range(self.start_frame.value(), self.end_frame.value() + 1, self.increment.value()):
+            for f in range(start, end + 1, inc):
                 print(f'Processing frame {f}')
                 if self.cancelled:
                     break
@@ -119,14 +111,16 @@ class FilterTool(QtWidgets.QDialog):
 
                 # フィルター処理 --------------------------------
                 filtered_path = os.path.expandvars(f'$HIP/temp/filtered_{f:04d}.png')
-                for _ in range(100):
+                for _ in range(100): # 画像が生成されるまで待機
+                    if self.cancelled:
+                        break
                     img = cv2.imread(karma_path)
                     if img is not None and img.size != 0:
                         break
                     time.sleep(0.1)
                     QtWidgets.QApplication.processEvents()
 
-                if img is None or img.size == 0:
+                if img is None or img.size == 0: # 画像読み込み失敗
                     hou.ui.displayMessage(f'Failed to read image: {karma_path}', severity=hou.severityType.Warning)
                     continue
 
@@ -155,7 +149,7 @@ class FilterTool(QtWidgets.QDialog):
             self.render_btn.setEnabled(True)
             self.cancel_btn.setEnabled(False)
 
-            subprocess.Popen(['mplay', '-r', str(24 // self.increment.value())] + filtered_path_list)
+            subprocess.Popen(['mplay', '-r', str(24 // inc)] + filtered_path_list)
 
 
 
