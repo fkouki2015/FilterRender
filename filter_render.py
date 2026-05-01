@@ -5,6 +5,7 @@ import cv2
 from PySide6 import QtWidgets, QtCore, QtGui
 import subprocess
 
+# --------------------------------- フィルタ関数 ---------------------------------
 def stylization(img):
     return cv2.stylization(img, sigma_s=80, sigma_r=0.5)
 
@@ -13,7 +14,7 @@ class FilterTool(QtWidgets.QDialog):
 
     def __init__(self, filter_fn):
         super().__init__(hou.qt.mainWindow())
-        self.setWindowTitle('OpenCV Filter Tool')
+        self.setWindowTitle('Filter Render Tool')
         self.setMinimumWidth(530)
         self.setup_ui()
         self.filter_fn = filter_fn
@@ -39,6 +40,10 @@ class FilterTool(QtWidgets.QDialog):
         root.addLayout(rop_row)
 
         # プレビュー --------------------------------
+        self.preview_label = QtWidgets.QLabel('Preview')
+        self.preview_label.setFixedHeight(20)
+        root.addWidget(self.preview_label)
+        
         self.preview = QtWidgets.QLabel()
         self.preview.setAlignment(QtCore.Qt.AlignCenter)
         self.preview.setMinimumHeight(300)
@@ -46,9 +51,13 @@ class FilterTool(QtWidgets.QDialog):
         root.addWidget(self.preview)
 
         # ログ表示 --------------------------------
+        self.log_label = QtWidgets.QLabel('Log')
+        self.log_label.setFixedHeight(20)
+        root.addWidget(self.log_label)
+
         self.log_display = QtWidgets.QTextEdit()
         self.log_display.setReadOnly(True)
-        self.log_display.setMinimumHeight(100)
+        self.log_display.setFixedHeight(100)
         root.addWidget(self.log_display)
 
         # 実行/キャンセル --------------------------------
