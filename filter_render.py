@@ -18,6 +18,10 @@ class FilterTool(QtWidgets.QDialog):
         self.setup_ui()
         self.filter_fn = filter_fn
 
+        self.render_rop = None
+        self.cancelled = False
+        self.pixmap = None
+
     def setup_ui(self):
         root = QtWidgets.QVBoxLayout(self)
         root.setSpacing(10)
@@ -35,11 +39,17 @@ class FilterTool(QtWidgets.QDialog):
         root.addLayout(rop_row)
 
         # プレビュー --------------------------------
-        self._preview = QtWidgets.QLabel()
-        self._preview.setAlignment(QtCore.Qt.AlignCenter)
-        self._preview.setMinimumHeight(300)
-        self._preview.setStyleSheet('background: #000000;')
-        root.addWidget(self._preview)
+        self.preview = QtWidgets.QLabel()
+        self.preview.setAlignment(QtCore.Qt.AlignCenter)
+        self.preview.setMinimumHeight(300)
+        self.preview.setStyleSheet('background: #000000;')
+        root.addWidget(self.preview)
+
+        # ログ表示 --------------------------------
+        self.log_display = QtWidgets.QTextEdit()
+        self.log_display.setReadOnly(True)
+        self.log_display.setMinimumHeight(100)
+        root.addWidget(self.log_display)
 
         # 実行/キャンセル --------------------------------
         self.render_btn = QtWidgets.QPushButton('Render')
@@ -61,6 +71,11 @@ class FilterTool(QtWidgets.QDialog):
         if path:
             self.render_rop = hou.node(path)
             self.rop_display.setText(path)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.pixmap is not None:
+            self.preview.setPixmap(self.pixmap.scaled(self.preview.size(), QtCore.Qt.KeepAspectRatio))
 
     def render(self):
         if not self.render_rop:
@@ -94,7 +109,7 @@ class FilterTool(QtWidgets.QDialog):
         filtered_path_list = []
         try:
             for f in range(start, end + 1, inc):
-                print(f'Processing frame {f}')
+                self.log_display.append(f'Processing frame {f}')
                 if self.cancelled:
                     break
 
@@ -102,15 +117,18 @@ class FilterTool(QtWidgets.QDialog):
                 hou.setFrame(f)
                 rop.render(frame_range=(f, f, 1))
                 karma_path = os.path.expandvars(f'$HIP/temp/karma_{f}.png')
-                while not os.path.exists(karma_path):
+                
+                while not os.path.exists(karma_path): # レンダリング完了まで待機
                     if self.cancelled:
                         break
                     time.sleep(0.1)
                     QtWidgets.QApplication.processEvents() # フリーズ防止
-                print(f'Rendered frame {f}')
+
+                self.log_display.append(f'Rendered frame {f}')
 
                 # フィルター処理 --------------------------------
                 filtered_path = os.path.expandvars(f'$HIP/temp/filtered_{f:04d}.png')
+
                 for _ in range(100): # 画像が生成されるまで待機
                     if self.cancelled:
                         break
@@ -131,15 +149,14 @@ class FilterTool(QtWidgets.QDialog):
                     continue
 
                 cv2.imwrite(filtered_path, filtered_img)
-                print(f'Processed frame {f}')
+                self.log_display.append(f'Finished frame {f}')
 
                 # プレビュー更新 --------------------------------
                 QtGui.QPixmapCache.remove(filtered_path) # キャッシュ削除
-                pixmap = QtGui.QPixmap(filtered_path)
-                self._preview.setPixmap(
-                    pixmap.scaled(self._preview.size(), QtCore.Qt.KeepAspectRatio)
-                )
-                self._preview.repaint()
+                # ウィンドウサイズに合わせる
+                self.pixmap = QtGui.QPixmap(filtered_path)
+                self.preview.setPixmap(self.pixmap.scaled(self.preview.size(), QtCore.Qt.KeepAspectRatio))
+                self.preview.repaint()
                 QtWidgets.QApplication.processEvents()
 
                 os.remove(karma_path) # 元画像削除
