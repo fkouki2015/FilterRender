@@ -99,6 +99,7 @@ class FilterTool(QtWidgets.QDialog):
         rop.parm('trange').set('off')
         rop.parm('outputimage').set('$HIP/temp/karma_$F.png')
 
+        filtered_path_list = []
         try:
             for f in range(self.start_frame.value(), self.end_frame.value() + 1, self.increment.value()):
                 print(f'Processing frame {f}')
@@ -148,18 +149,13 @@ class FilterTool(QtWidgets.QDialog):
                 QtWidgets.QApplication.processEvents()
 
                 os.remove(karma_path) # 元画像削除
+                filtered_path_list.append(filtered_path)
                 
         finally:
             self.render_btn.setEnabled(True)
             self.cancel_btn.setEnabled(False)
-            
-            seq = os.path.expandvars('$HIP/temp/filtered_$F4.png')
-            subprocess.Popen([
-                'mplay', 
-                '-f', str(self.start_frame.value()), str(self.end_frame.value()), str(self.increment.value()), 
-                '-r', str(24//self.increment.value()),
-                seq
-            ])
+
+            subprocess.Popen(['mplay', '-r', str(24 // self.increment.value())] + filtered_path_list)
 
 
 
