@@ -6,12 +6,25 @@ from PySide6 import QtWidgets, QtCore, QtGui
 import subprocess
 
 # --------------------------------- フィルタ関数 ---------------------------------
-def stylization(img):
-    return cv2.stylization(img, sigma_s=80, sigma_r=0.5)
+class FilterFunction():
+    """フィルタ関数をここに追加"""
+    @staticmethod
+    def stylization(img): # スタイライズ
+        return cv2.stylization(img, sigma_s=80, sigma_r=0.5)
+
+    @staticmethod
+    def pencil_sketch(img): # 鉛筆スケッチ
+        gray, color = cv2.pencilSketch(img, sigma_s=60, sigma_r=0.07, shade_factor=0.05)
+        return color
+
+    @staticmethod
+    def detail_enhance(img): # ディテール強調
+        return cv2.detailEnhance(img, sigma_s=10, sigma_r=0.15)
 
 
 
 class Worker(QtCore.QThread):
+    """別スレッド処理用クラス"""
     log_signal = QtCore.Signal(str)
     preview_signal = QtCore.Signal(str)
 
@@ -93,12 +106,11 @@ class Worker(QtCore.QThread):
 
 class FilterTool(QtWidgets.QDialog):
 
-    def __init__(self, filter_fn):
+    def __init__(self):
         super().__init__(hou.qt.mainWindow())
         self.setWindowTitle('Filter Render Tool')
         self.setMinimumWidth(530)
         self.setup_ui()
-        self.filter_fn = filter_fn
 
         self.render_rop = None
         self.pixmap = None
@@ -119,6 +131,17 @@ class FilterTool(QtWidgets.QDialog):
         rop_row.addWidget(self.rop_display)
         rop_row.addWidget(rop_btn)
         root.addLayout(rop_row)
+
+        # フィルタ選択 --------------------------------
+        filter_label = QtWidgets.QLabel('Filter')
+        filter_label.setFixedHeight(20)
+        root.addWidget(filter_label)
+
+        self.filter_combo = QtWidgets.QComboBox()
+        for fn in dir(FilterFunction):
+            if not fn.startswith('_'):
+                self.filter_combo.addItem(fn)
+        root.addWidget(self.filter_combo)
 
         # プレビュー --------------------------------
         self.preview_label = QtWidgets.QLabel('Preview')
@@ -156,6 +179,7 @@ class FilterTool(QtWidgets.QDialog):
     def cancel(self):
         if self.worker:
             self.worker.cancelled = True
+            self.log_display.append('Cancelled')
 
     def select_rop(self):
         path = hou.ui.selectNode(title='Select Render ROP')
@@ -178,17 +202,21 @@ class FilterTool(QtWidgets.QDialog):
         self.render_btn.setEnabled(True)
         self.cancel_btn.setEnabled(False)
         
+        self.log_display.append('All done!')
+        self.log_display.append('Opening MPlay...')
+        
     def render(self):
-        if not self.render_rop:
+        if not self.render_rop or 'rop' not in self.render_rop.type().name():
             hou.ui.displayMessage('Render ROP is not selected', severity=hou.severityType.Warning)
             return
 
         # ボタン状態の更新 --------------------------------
         self.render_btn.setEnabled(False)
         self.cancel_btn.setEnabled(True)
-
+        
         # 別スレッドでレンダリング --------------------------------
-        self.worker = Worker(self.render_rop, self.filter_fn)
+        filter_fn = getattr(FilterFunction, self.filter_combo.currentText())
+        self.worker = Worker(self.render_rop, filter_fn)
         self.worker.log_signal.connect(lambda msg: self.log_display.append(msg))
         self.worker.preview_signal.connect(lambda path: self.update_preview(path))
         self.worker.finished.connect(lambda: self.on_render_finished(self.worker))
@@ -196,5 +224,5 @@ class FilterTool(QtWidgets.QDialog):
 
 
 
-dialog = FilterTool(filter_fn=stylization) # <= ここでフィルタ関数を渡す
+dialog = FilterTool()
 dialog.show()
