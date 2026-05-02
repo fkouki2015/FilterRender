@@ -10,6 +10,87 @@ def stylization(img):
     return cv2.stylization(img, sigma_s=80, sigma_r=0.5)
 
 
+
+class Worker(QtCore.QThread):
+    log_signal = QtCore.Signal(str)
+    preview_signal = QtCore.Signal(str)
+
+    def __init__(self, render_rop, filter_fn):
+        super().__init__()
+        self.rop = render_rop
+        self.filter_fn = filter_fn
+        self.cancelled = False
+
+    def run(self):
+        output_dir = os.path.expandvars('$HIP/temp')
+        os.makedirs(output_dir, exist_ok=True)
+
+        # ROP設定 --------------------------------
+        self.rop.parm('outputimage').set('$HIP/temp/karma_$F.png')
+
+        trange = int(self.rop.parm('trange').eval())
+        if trange == 0:
+            start = end = int(hou.frame())
+            inc = 1
+        else:
+            start = int(self.rop.parm('f1').eval())
+            end   = int(self.rop.parm('f2').eval())
+            inc   = int(self.rop.parm('f3').eval())
+
+        # フレームループ --------------------------------
+        filtered_path_list = []
+        try:
+            for f in range(start, end + 1, inc):
+                if self.cancelled:
+                    break
+                self.log_signal.emit(f'Processing frame {f}')
+
+                # レンダリング --------------------------------
+                hou.setFrame(f)
+                self.rop.render(frame_range=(f, f, 1))
+                karma_path = os.path.expandvars(f'$HIP/temp/karma_{f}.png')
+                
+                while not os.path.exists(karma_path): # レンダリング完了まで待機
+                    if self.cancelled:
+                        break
+                    time.sleep(0.1)
+                self.log_signal.emit(f'Rendered frame {f}')
+
+                # フィルター処理 --------------------------------
+                filtered_path = os.path.expandvars(f'$HIP/temp/filtered_{f:04d}.png')
+
+                for _ in range(100): # 画像が生成されるまで待機
+                    if self.cancelled:
+                        break
+                    img = cv2.imread(karma_path)
+                    if img is not None and img.size != 0:
+                        break
+                    time.sleep(0.1)
+
+                if img is None or img.size == 0: # 画像読み込み失敗
+                    self.log_signal.emit(f'Failed to read image: {karma_path}')
+                    continue
+
+                try:
+                    filtered_img = self.filter_fn(img)
+                except cv2.error as e:
+                    self.log_signal.emit(f'Failed to process frame {f}: {e}')
+                    continue
+
+                cv2.imwrite(filtered_path, filtered_img)
+                self.log_signal.emit(f'Finished frame {f}')
+
+                # プレビュー更新 --------------------------------
+                self.preview_signal.emit(filtered_path)
+
+                os.remove(karma_path) # 元画像削除
+                filtered_path_list.append(filtered_path)
+                
+        finally:
+            subprocess.Popen(['mplay', '-r', str(24 // inc)] + filtered_path_list)
+
+
+
 class FilterTool(QtWidgets.QDialog):
 
     def __init__(self, filter_fn):
@@ -20,8 +101,8 @@ class FilterTool(QtWidgets.QDialog):
         self.filter_fn = filter_fn
 
         self.render_rop = None
-        self.cancelled = False
         self.pixmap = None
+        self.worker = None
 
     def setup_ui(self):
         root = QtWidgets.QVBoxLayout(self)
@@ -73,7 +154,8 @@ class FilterTool(QtWidgets.QDialog):
         root.addLayout(btn_row)
 
     def cancel(self):
-        self.cancelled = True
+        if self.worker:
+            self.worker.cancelled = True
 
     def select_rop(self):
         path = hou.ui.selectNode(title='Select Render ROP')
@@ -86,6 +168,16 @@ class FilterTool(QtWidgets.QDialog):
         if self.pixmap is not None:
             self.preview.setPixmap(self.pixmap.scaled(self.preview.size(), QtCore.Qt.KeepAspectRatio))
 
+    def update_preview(self, path):
+        QtGui.QPixmapCache.remove(path) # キャッシュ削除
+        self.pixmap = QtGui.QPixmap(path)
+        self.preview.setPixmap(self.pixmap.scaled(self.preview.size(), QtCore.Qt.KeepAspectRatio))
+        self.preview.repaint()
+    
+    def on_render_finished(self, worker):
+        self.render_btn.setEnabled(True)
+        self.cancel_btn.setEnabled(False)
+        
     def render(self):
         if not self.render_rop:
             hou.ui.displayMessage('Render ROP is not selected', severity=hou.severityType.Warning)
@@ -94,88 +186,13 @@ class FilterTool(QtWidgets.QDialog):
         # ボタン状態の更新 --------------------------------
         self.render_btn.setEnabled(False)
         self.cancel_btn.setEnabled(True)
-        self.cancelled = False
 
-        # 出力ディレクトリ ---------------
-        output_dir = os.path.expandvars('$HIP/temp')
-        os.makedirs(output_dir, exist_ok=True)
-
-        # ROP設定 --------------------------------
-        rop = self.render_rop
-        rop.parm('outputimage').set('$HIP/temp/karma_$F.png')
-
-        trange = int(rop.parm('trange').eval())
-        # print(trange)
-        if trange == 0:
-            start = end = int(hou.frame())
-            inc = 1
-        else:
-            start = int(rop.parm('f1').eval())
-            end   = int(rop.parm('f2').eval())
-            inc   = int(rop.parm('f3').eval())
-
-        # フレームループ --------------------------------
-        filtered_path_list = []
-        try:
-            for f in range(start, end + 1, inc):
-                self.log_display.append(f'Processing frame {f}')
-                if self.cancelled:
-                    break
-
-                # レンダリング --------------------------------
-                hou.setFrame(f)
-                rop.render(frame_range=(f, f, 1))
-                karma_path = os.path.expandvars(f'$HIP/temp/karma_{f}.png')
-                
-                while not os.path.exists(karma_path): # レンダリング完了まで待機
-                    if self.cancelled:
-                        break
-                    time.sleep(0.1)
-                    QtWidgets.QApplication.processEvents() # フリーズ防止
-
-                self.log_display.append(f'Rendered frame {f}')
-
-                # フィルター処理 --------------------------------
-                filtered_path = os.path.expandvars(f'$HIP/temp/filtered_{f:04d}.png')
-
-                for _ in range(100): # 画像が生成されるまで待機
-                    if self.cancelled:
-                        break
-                    img = cv2.imread(karma_path)
-                    if img is not None and img.size != 0:
-                        break
-                    time.sleep(0.1)
-                    QtWidgets.QApplication.processEvents()
-
-                if img is None or img.size == 0: # 画像読み込み失敗
-                    hou.ui.displayMessage(f'Failed to read image: {karma_path}', severity=hou.severityType.Warning)
-                    continue
-
-                try:
-                    filtered_img = self.filter_fn(img)
-                except cv2.error as e:
-                    hou.ui.displayMessage(f'Failed to process frame {f}: {e}', severity=hou.severityType.Warning)
-                    continue
-
-                cv2.imwrite(filtered_path, filtered_img)
-                self.log_display.append(f'Finished frame {f}')
-
-                # プレビュー更新 --------------------------------
-                QtGui.QPixmapCache.remove(filtered_path) # キャッシュ削除
-                # ウィンドウサイズに合わせる
-                self.pixmap = QtGui.QPixmap(filtered_path)
-                self.preview.setPixmap(self.pixmap.scaled(self.preview.size(), QtCore.Qt.KeepAspectRatio))
-                self.preview.repaint()
-                QtWidgets.QApplication.processEvents()
-
-                os.remove(karma_path) # 元画像削除
-                filtered_path_list.append(filtered_path)
-                
-        finally:
-            self.render_btn.setEnabled(True)
-            self.cancel_btn.setEnabled(False)
-
-            subprocess.Popen(['mplay', '-r', str(24 // inc)] + filtered_path_list)
+        # 別スレッドでレンダリング --------------------------------
+        self.worker = Worker(self.render_rop, self.filter_fn)
+        self.worker.log_signal.connect(lambda msg: self.log_display.append(msg))
+        self.worker.preview_signal.connect(lambda path: self.update_preview(path))
+        self.worker.finished.connect(lambda: self.on_render_finished(self.worker))
+        self.worker.start()
 
 
 
