@@ -21,6 +21,12 @@ class FilterFunction():
     def detail_enhance(img): # ディテール強調
         return cv2.detailEnhance(img, sigma_s=10, sigma_r=0.15)
 
+    @staticmethod
+    def oil_painting(img): # 油絵風
+        size = 5
+        dynRatio = 4
+        return cv2.xphoto.oilPainting(img, size, dynRatio)
+
 
 
 class Worker(QtCore.QThread):
