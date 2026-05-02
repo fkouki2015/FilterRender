@@ -110,19 +110,27 @@ class FilterTool(QtWidgets.QDialog):
         super().__init__(hou.qt.mainWindow())
         self.setWindowTitle('Filter Render Tool')
         self.setMinimumWidth(530)
-        self.setup_ui()
-
+        
         self.render_rop = None
+        self.rop_path = None
         self.pixmap = None
         self.worker = None
+        self.setup_ui()
 
     def setup_ui(self):
         root = QtWidgets.QVBoxLayout(self)
         root.setSpacing(10)
 
         # ROP選択 -----------------------------------------
-        self.rop_display = QtWidgets.QLineEdit('Not Selected')
+        self.rop_display = QtWidgets.QLineEdit()
         self.rop_display.setReadOnly(True)
+        # ROPが選択されていれば表示
+        self.rop_path = hou.selectedNodes()[0].path() if hou.selectedNodes() else None
+        if self.rop_path and 'rop' in hou.node(self.rop_path).type().name():
+            self.render_rop = hou.node(self.rop_path)
+            self.rop_display.setText(self.rop_path)
+        else:
+            self.rop_display.setText('Not Selected')
 
         rop_btn = QtWidgets.QPushButton('Select Render ROP')
         rop_btn.clicked.connect(self.select_rop)
@@ -182,10 +190,10 @@ class FilterTool(QtWidgets.QDialog):
             self.log_display.append('Cancelled')
 
     def select_rop(self):
-        path = hou.ui.selectNode(title='Select Render ROP')
-        if path:
-            self.render_rop = hou.node(path)
-            self.rop_display.setText(path)
+        self.rop_path = hou.ui.selectNode(title='Select Render ROP')
+        if self.rop_path:
+            self.render_rop = hou.node(self.rop_path)
+            self.rop_display.setText(self.rop_path)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -201,7 +209,7 @@ class FilterTool(QtWidgets.QDialog):
     def on_render_finished(self, worker):
         self.render_btn.setEnabled(True)
         self.cancel_btn.setEnabled(False)
-        
+
         self.log_display.append('All done!')
         self.log_display.append('Opening MPlay...')
         
