@@ -34,10 +34,11 @@ class Worker(QtCore.QThread):
     log_signal = QtCore.Signal(str)
     preview_signal = QtCore.Signal(str)
 
-    def __init__(self, render_rop, filter_fn):
+    def __init__(self, render_rop, filter_fn, current_frame):
         super().__init__()
         self.rop = render_rop
         self.filter_fn = filter_fn
+        self.current_frame = current_frame
         self.cancelled = False
 
     def run(self):
@@ -49,7 +50,7 @@ class Worker(QtCore.QThread):
 
         trange = int(self.rop.parm('trange').eval())
         if trange == 0:
-            start = end = int(hou.frame())
+            start = end = self.current_frame
             inc = 1
         else:
             start = int(self.rop.parm('f1').eval())
@@ -65,7 +66,6 @@ class Worker(QtCore.QThread):
                 self.log_signal.emit(f'Processing frame {f}')
 
                 # レンダリング --------------------------------
-                hou.setFrame(f)
                 self.rop.render(frame_range=(f, f, 1))
                 karma_path = os.path.expandvars(f'$HIP/temp/karma_{f}.png')
                 
@@ -230,7 +230,7 @@ class FilterTool(QtWidgets.QDialog):
         
         # 別スレッドでレンダリング --------------------------------
         filter_fn = getattr(FilterFunction, self.filter_combo.currentText())
-        self.worker = Worker(self.render_rop, filter_fn)
+        self.worker = Worker(self.render_rop, filter_fn, int(hou.frame()))
         self.worker.log_signal.connect(lambda msg: self.log_display.append(msg))
         self.worker.preview_signal.connect(lambda path: self.update_preview(path))
         self.worker.finished.connect(lambda: self.on_render_finished(self.worker))
