@@ -66,8 +66,9 @@ class Worker(QtCore.QThread):
                 self.log_signal.emit(f'Processing frame {f}')
 
                 # レンダリング --------------------------------
-                self.rop.render(frame_range=(f, f, 1))
                 karma_path = os.path.expandvars(f'$HIP/temp/karma_{f}.png')
+                if not os.path.exists(karma_path):
+                    self.rop.render(frame_range=(f, f, 1))
                 
                 while not os.path.exists(karma_path): # レンダリング完了まで待機
                     if self.cancelled:
@@ -97,6 +98,10 @@ class Worker(QtCore.QThread):
                     continue
 
                 cv2.imwrite(filtered_path, filtered_img)
+                while not os.path.exists(filtered_path): # フィルタ処理完了まで待機
+                    if self.cancelled:
+                        break
+                    time.sleep(0.1)
                 self.log_signal.emit(f'Finished frame {f}')
 
                 # プレビュー更新 --------------------------------
